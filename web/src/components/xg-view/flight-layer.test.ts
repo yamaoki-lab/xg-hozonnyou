@@ -1,0 +1,120 @@
+import { Material, Mesh, Quaternion, Scene, Vector3 } from 'three';
+import { describe, expect, it, vi } from 'vitest';
+import { FlightLayer } from './flight-layer.ts';
+
+describe('FlightLayer', () => {
+  it('初期状態ではマーカーを非表示とし, 姿勢が渡されたときのみ表示・更新する', () => {
+    const layer = new FlightLayer();
+    expect(layer.markerGroup.visible).toBe(false);
+
+    const q = new Quaternion().setFromAxisAngle(new Vector3(0, 1, 0), Math.PI / 2);
+    layer.setPose({
+      position: { x: 1, y: 2, z: 3 },
+      quaternion: { x: q.x, y: q.y, z: q.z, w: q.w },
+    });
+
+    expect(layer.markerGroup.visible).toBe(true);
+    expect(layer.markerGroup.position.x).toBe(1);
+    expect(layer.markerGroup.position.y).toBe(2);
+    expect(layer.markerGroup.position.z).toBe(3);
+    expect(layer.markerGroup.quaternion.y).toBeCloseTo(q.y);
+
+    layer.setPose(null);
+    expect(layer.markerGroup.visible).toBe(false);
+  });
+
+  it('マーカーの一時抑止と解除が姿勢の有無と正しく連動する', () => {
+    const layer = new FlightLayer();
+    layer.setMarkerSuppressed(true);
+    layer.setPose({
+      position: { x: 0, y: 1, z: 0 },
+      quaternion: { x: 0, y: 0, z: 0, w: 1 },
+    });
+    expect(layer.markerGroup.visible).toBe(false);
+
+    layer.setMarkerSuppressed(false);
+    expect(layer.markerGroup.visible).toBe(true);
+  });
+
+  it('ゼロ長クォータニオンは単位姿勢へ正規化し, 非有限値は RangeError を投げる', () => {
+    const layer = new FlightLayer();
+    layer.setPose({
+      position: { x: 0, y: 0, z: 0 },
+      quaternion: { x: 0, y: 0, z: 0, w: 0 },
+    });
+    expect(layer.markerGroup.quaternion.w).toBe(1);
+
+    expect(() =>
+      layer.setPose({
+        position: { x: Number.NaN, y: 0, z: 0 },
+        quaternion: { x: 0, y: 0, z: 0, w: 1 },
+      }),
+    ).toThrow(RangeError);
+  });
+
+  it('飛行軌跡ラインを生成・差し替え・解放でき, 2 点未満で消去する', () => {
+    const layer = new FlightLayer();
+    layer.setTrail([{ x: 0, y: 0, z: 0 }]);
+    expect(layer.trail).toBeNull();
+
+    layer.setTrail([
+      { x: 0, y: 0, z: 0 },
+      { x: 1, y: 2, z: 3 },
+    ]);
+    expect(layer.trail).not.toBeNull();
+
+    const firstGeoDispose = vi.spyOn(layer.trail!.geometry, 'dispose');
+    const firstMatDispose = vi.spyOn(layer.trail!.material, 'dispose');
+
+    layer.setTrail([]);
+    expect(firstGeoDispose).toHaveBeenCalledTimes(1);
+    expect(firstMatDispose).toHaveBeenCalledTimes(1);
+    expect(layer.trail).toBeNull();
+  });
+
+  it('軌跡の検証エラー時は既存の軌跡を壊さない', () => {
+    const layer = new FlightLayer();
+    layer.setTrail([
+      { x: 0, y: 0, z: 0 },
+      { x: 2, y: 0, z: 0 },
+    ]);
+    const previous = layer.trail;
+
+    expect(() =>
+      layer.setTrail([
+        { x: 0, y: 0, z: 0 },
+        { x: Number.POSITIVE_INFINITY, y: 0, z: 0 },
+      ]),
+    ).toThrow(RangeError);
+    expect(layer.trail).toBe(previous);
+  });
+
+  it('dispose で機体メッシュと軌跡の全リソースを解放しシーンから外す', () => {
+    const scene = new Scene();
+    const layer = new FlightLayer();
+    scene.add(layer.group);
+    layer.setTrail([
+      { x: 0, y: 0, z: 0 },
+      { x: 1, y: 1, z: 1 },
+    ]);
+
+    const trailGeoDispose = vi.spyOn(layer.trail!.geometry, 'dispose');
+    const trailMatDispose = vi.spyOn(layer.trail!.material, 'dispose');
+    const meshDisposes = layer.markerGroup.children.flatMap((child) => {
+      if (!(child instanceof Mesh) || !(child.material instanceof Material)) {
+        return [];
+      }
+      return [vi.spyOn(child.geometry, 'dispose'), vi.spyOn(child.material, 'dispose')];
+    });
+    expect(meshDisposes).toHaveLength(4);
+
+    layer.dispose();
+
+    expect(trailGeoDispose).toHaveBeenCalledTimes(1);
+    expect(trailMatDispose).toHaveBeenCalledTimes(1);
+    for (const spy of meshDisposes) {
+      expect(spy).toHaveBeenCalledTimes(1);
+    }
+    expect(scene.children).toHaveLength(0);
+  });
+});
