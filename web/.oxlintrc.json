@@ -1,0 +1,33 @@
+{
+  "$schema": "./node_modules/oxlint/configuration_schema.json",
+  "plugins": ["typescript", "oxc"],
+  "overrides": [
+    {
+      "files": [
+        "src/components/xg-view.ts",
+        "src/components/xg-view/**"
+      ],
+      "rules": {
+        "no-restricted-imports": [
+          "error",
+          {
+            "patterns": [
+              {
+                "group": ["react", "react/*", "react-dom", "react-dom/*"],
+                "message": "xg-view は React 非依存のためインポートできない."
+              },
+              {
+                "group": ["silica", "silica/*"],
+                "message": "xg-view は Silica 非依存のためインポートできない."
+              },
+              {
+                "group": ["@react-spectrum/*"],
+                "message": "xg-view は React Spectrum 非依存のためインポートできない."
+              }
+            ]
+          }
+        ]
+      }
+    }
+  ]
+}

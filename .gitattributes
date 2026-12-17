@@ -1,0 +1,10 @@
+# 改行コードを LF に統一する.
+* text=auto eol=lf
+
+# git diff の各変更ブロックに, セレクタや見出し行を表示する.
+*.css  diff=css
+*.html diff=html
+*.md   diff=markdown
+
+# 自動生成されるロックファイルは GitHub 上の差分表示で折りたたむ.
+pnpm-lock.yaml linguist-generated=true
