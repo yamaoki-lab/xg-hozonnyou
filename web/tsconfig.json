@@ -1,0 +1,7 @@
+{
+  "files": [],
+  "references": [
+    { "path": "./tsconfig.xg-view.json" },
+    { "path": "./tsconfig.test.json" }
+  ]
+}

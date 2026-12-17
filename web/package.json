@@ -1,0 +1,50 @@
+{
+  "name": "xg-hozonnyou",
+  "version": "0.1.0",
+  "description": "3D マップの表示, 飛行経路の編集, および自動飛行の画面とコンポーネント",
+  "license": "BSD-3-Clause",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/yamaoki-lab/xg-hozonnyou.git",
+    "directory": "web"
+  },
+  "private": true,
+  "type": "module",
+  "sideEffects": [
+    "./dist/components/xg-view.js"
+  ],
+  "packageManager": "pnpm@12.29.0",
+  "files": [
+    "dist",
+    "!dist/**/*.test.*"
+  ],
+  "exports": {
+    "./components/xg-view": {
+      "types": "./dist/components/xg-view.d.ts",
+      "default": "./dist/components/xg-view.js"
+    }
+  },
+  "scripts": {
+    "build:xg-view": "tsc -p tsconfig.xg-view.json",
+    "build": "pnpm build:xg-view",
+    "prepack": "pnpm build",
+    "typecheck": "tsc -b",
+    "lint": "oxlint",
+    "test": "vitest run"
+  },
+  "devDependencies": {
+    "@sparkjsdev/spark": "^2.4.0",
+    "@types/node": "^26.6.11",
+    "@types/three": "^0.187.0",
+    "lit": "^3.3.3",
+    "oxlint": "^1.97.0",
+    "three": "^0.187.0",
+    "typescript": "^7.0.2",
+    "vitest": "^5.1.2"
+  },
+  "peerDependencies": {
+    "@sparkjsdev/spark": "^2.4.0",
+    "lit": "^3.3.3",
+    "three": "^0.187.0"
+  }
+}
