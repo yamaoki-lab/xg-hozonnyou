@@ -1,14 +1,11 @@
 import { SplatEdit, SplatEditRgbaBlendMode, SplatEditSdf, SplatEditSdfType } from '@sparkjsdev/spark';
 import { BoxGeometry, Group, MathUtils, Mesh, MeshBasicMaterial } from 'three';
+import type { XgVec3 } from './types.ts';
 
 // 3 次元座標・サイズ・角度を表すプレーンオブジェクト.
-export interface ClipVec3 {
-  readonly x: number;
-  readonly y: number;
-  readonly z: number;
-}
+export type ClipVec3 = XgVec3;
 
-// 3D マップの一部を透明にくり抜く箱領域の指定.
+// 3D マップの一部を透明にくり抜く箱領域の指定 (size は各軸の全長).
 export interface ClipBoxSpec {
   readonly center: ClipVec3;
   readonly size: ClipVec3;
@@ -70,7 +67,8 @@ export function createClipEdits(boxes: readonly ClipBoxSpec[]): SplatEdit[] {
       invert: box.invert ?? false,
     });
     sdf.position.set(box.center.x, box.center.y, box.center.z);
-    sdf.scale.set(box.size.x, box.size.y, box.size.z);
+    // Spark の BOX SDF は scale を中心から面までの半分の長さとして扱うため, 全長 size の半分を渡す.
+    sdf.scale.set(box.size.x / 2, box.size.y / 2, box.size.z / 2);
     if (box.rotationDeg) {
       sdf.rotation.set(
         MathUtils.degToRad(box.rotationDeg.x),
@@ -91,9 +89,6 @@ export function createClipEdits(boxes: readonly ClipBoxSpec[]): SplatEdit[] {
       softEdge,
       sdfs,
     });
-    for (const sdf of sdfs) {
-      edit.add(sdf);
-    }
     edits.push(edit);
   }
   return edits;
