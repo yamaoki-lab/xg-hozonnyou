@@ -27,21 +27,26 @@ describe('CameraRig', () => {
     expect(rig.activeCamera).toBe(rig.chaseCamera);
   });
 
-  it('resize で 4 台すべてのカメラのアスペクト比を更新し, 0x0 は無視する', () => {
-    const rig = new CameraRig();
+  it('resize で 4 台すべてのカメラのアスペクト比と投影行列を更新し, 0 サイズは無視する', () => {
+    const rig = new CameraRig({ fov: 45 });
+    expect(rig.mapCamera.fov).toBe(45);
+    const beforeProj = rig.mapCamera.projectionMatrix.elements[0];
+
     rig.resize(800, 400);
     expect(rig.mapCamera.aspect).toBeCloseTo(2);
     expect(rig.droneCamera.aspect).toBeCloseTo(2);
     expect(rig.navigationCamera.aspect).toBeCloseTo(2);
     expect(rig.chaseCamera.aspect).toBeCloseTo(2);
+    expect(rig.mapCamera.projectionMatrix.elements[0]).not.toBe(beforeProj);
 
     rig.resize(0, 0);
+    rig.resize(0, 400);
     rig.resize(800, 0);
     expect(rig.mapCamera.aspect).toBeCloseTo(2);
     expect(Number.isNaN(rig.droneCamera.aspect)).toBe(false);
   });
 
-  it('ドローン視点とナビ視点が対象の姿勢へ追従する', () => {
+  it('ドローン視点とナビ視点が対象の姿勢へ追従し期待方向を向く', () => {
     const rig = new CameraRig({ navigationHeight: 15 });
     const pose = poseAt(2, 3, 4, Math.PI / 2);
     rig.update(pose, 100);
@@ -50,18 +55,24 @@ describe('CameraRig', () => {
     expect(rig.droneCamera.position.x).toBeCloseTo(2 - 0.12);
     expect(rig.droneCamera.position.y).toBeCloseTo(3 + 0.08);
     expect(rig.droneCamera.position.z).toBeCloseTo(4);
+    const droneDir = new Vector3();
+    rig.droneCamera.getWorldDirection(droneDir);
+    expect(droneDir.x).toBeGreaterThan(0.95);
 
-    // ナビ視点は真上に配置され, up ベクトルが水平進行方向 (+X) を向く.
+    // ナビ視点は真上に配置され, 真下 (-Y) を向き, up ベクトルが水平進行方向 (+X) を向く.
     expect(rig.navigationCamera.position.x).toBeCloseTo(2);
     expect(rig.navigationCamera.position.y).toBeCloseTo(18);
     expect(rig.navigationCamera.position.z).toBeCloseTo(4);
     expect(rig.navigationCamera.up.x).toBeCloseTo(1);
     expect(rig.navigationCamera.up.y).toBeCloseTo(0);
     expect(rig.navigationCamera.up.z).toBeCloseTo(0);
+    const navDir = new Vector3();
+    rig.navigationCamera.getWorldDirection(navDir);
+    expect(navDir.y).toBeLessThan(-0.99);
   });
 
-  it('3 人称追従視点は初回配置後, 操作中の平行移動と待機後の自動復帰を行う', () => {
-    const rig = new CameraRig({ chaseReturnDelayMs: 1500 });
+  it('3 人称追従視点は時刻 0 や nowMs 省略時でも操作後の待機・自動復帰を正しく行う', () => {
+    const rig = new CameraRig({ chaseReturnDelayMs: 500 });
     rig.setView('chase');
 
     // 初回配置: 位置 (0, 3, 0), +Z 向き → カメラ (0, 8, -8), 注視点 (0, 5, 8).
@@ -69,24 +80,49 @@ describe('CameraRig', () => {
     expect(rig.chaseCamera.position.x).toBeCloseTo(0);
     expect(rig.chaseCamera.position.y).toBeCloseTo(8);
     expect(rig.chaseCamera.position.z).toBeCloseTo(-8);
-    expect(rig.chaseLookTarget.z).toBeCloseTo(8);
+    expect(rig.chaseLookTarget).toEqual({ x: 0, y: 5, z: 8 });
 
-    // ユーザ操作でカメラを横へずらした後, 操作終了から 1.5 秒以内は角度を保って平行移動する.
+    // 時刻 0 で操作終了した場合も 500ms 未満は待機し平行移動する.
     rig.beginChaseInteraction();
     rig.chaseCamera.position.set(10, 8, 0);
-    rig.endChaseInteraction(1000);
+    rig.endChaseInteraction(0);
 
-    rig.update(poseAt(2, 3, 0), 2000);
+    rig.update(poseAt(2, 3, 0), 400);
     expect(rig.chaseCamera.position.x).toBeCloseTo(12);
+    expect(rig.chaseLookTarget.x).toBeCloseTo(2);
 
-    // 1.5 秒経過後は規定の後方位置 (2, 8, -8) へ向かって滑らかに復帰し, 最後にぴったり収束する.
+    // 500ms 経過後は規定の後方位置 (2, 8, -8) へ向かって滑らかに復帰し, 最後に収束する.
     const distBefore = rig.chaseCamera.position.distanceTo(new Vector3(2, 8, -8));
     for (let step = 0; step < 40; step++) {
-      rig.update(poseAt(2, 3, 0), 2600 + step * 16);
+      rig.update(poseAt(2, 3, 0), 600 + step * 16);
     }
     const distAfter = rig.chaseCamera.position.distanceTo(new Vector3(2, 8, -8));
     expect(distAfter).toBeLessThan(distBefore);
     expect(distAfter).toBeCloseTo(0);
+
+    // nowMs 省略時も performance.now() 時間軸で自動復帰する.
+    rig.beginChaseInteraction();
+    rig.chaseCamera.position.set(12, 8, 0);
+    rig.endChaseInteraction(performance.now() - 2000);
+    for (let step = 0; step < 40; step++) {
+      rig.update(poseAt(2, 3, 0));
+    }
+    expect(rig.chaseCamera.position.distanceTo(new Vector3(2, 8, -8))).toBeCloseTo(0);
+  });
+
+  it('3 人称追従視点は isMoving=false で旋回に追従せず, resetChaseFollow で初回配置に戻る', () => {
+    const rig = new CameraRig();
+    rig.setView('chase');
+    rig.update(poseAt(0, 3, 0, 0, false), 0);
+    const beforePos = rig.chaseCamera.position.clone();
+
+    rig.update(poseAt(0, 3, 0, Math.PI / 2, false), 16);
+    expect(rig.chaseCamera.position.distanceTo(beforePos)).toBeCloseTo(0);
+
+    rig.resetChaseFollow();
+    rig.update(poseAt(0, 3, 0, Math.PI / 2, false), 32);
+    // リセット後は新しい向き (+X) の後方 (-X 側) へ即座に再配置される.
+    expect(rig.chaseCamera.position.x).toBeCloseTo(-8);
   });
 
   it('ゼロ長クォータニオンでも NaN を出さずに追従を更新する', () => {

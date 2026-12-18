@@ -1,15 +1,12 @@
 import { PerspectiveCamera, Quaternion, Vector3 } from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { TrackballControls } from 'three/examples/jsm/controls/TrackballControls.js';
+import type { XgVec3 } from './types.ts';
 
 // カメラ視点の種類.
 export type CameraView = 'map' | 'drone' | 'navigation' | 'chase';
 
-export interface CameraVec3 {
-  readonly x: number;
-  readonly y: number;
-  readonly z: number;
-}
+export type CameraVec3 = XgVec3;
 
 export interface CameraQuat {
   readonly x: number;
@@ -62,7 +59,7 @@ export class CameraRig {
   private readonly chaseFollowQuaternion = new Quaternion();
   private chaseInitialized = false;
   private chaseUserInteracting = false;
-  private chaseInteractionEndMs = 0;
+  private chaseInteractionEndMs: number | null = null;
 
   // フレームごとの一時オブジェクト割り当てを抑える作業用バッファ.
   private readonly tmpPos = new Vector3();
@@ -164,6 +161,7 @@ export class CameraRig {
   }
 
   resetMapCamera(): void {
+    // 旧 ThreeViewer 互換の初期マップ視点.
     this.mapCamera.position.set(0, 0, 50);
     this.mapCamera.up.set(0, 1, 0);
     this.mapCamera.lookAt(0, 0, 0);
@@ -203,24 +201,18 @@ export class CameraRig {
   resetChaseFollow(): void {
     this.chaseInitialized = false;
     this.chaseUserInteracting = false;
-    this.chaseInteractionEndMs = 0;
+    this.chaseInteractionEndMs = null;
   }
 
   // 対象の姿勢を各追従カメラへ反映し, 有効なコントロールを更新する.
-  update(pose: CameraTargetPose | null, nowMs = 0): void {
+  // nowMs は performance.now() / requestAnimationFrame と同じ時間軸 (ミリ秒) で渡す.
+  update(pose: CameraTargetPose | null, nowMs: number = performance.now()): void {
     if (pose !== null) {
       this.tmpPos.set(pose.position.x, pose.position.y, pose.position.z);
-      this.tmpQuat.set(
-        pose.quaternion.x,
-        pose.quaternion.y,
-        pose.quaternion.z,
-        pose.quaternion.w,
-      );
-      if (this.tmpQuat.lengthSq() > 0) {
-        this.tmpQuat.normalize();
-      } else {
-        this.tmpQuat.identity();
-      }
+      // three.js の Quaternion.normalize() はゼロ長を単位クォータニオン (0, 0, 0, 1) へ正規化する.
+      this.tmpQuat
+        .set(pose.quaternion.x, pose.quaternion.y, pose.quaternion.z, pose.quaternion.w)
+        .normalize();
 
       this.updateDroneCamera(this.tmpPos, this.tmpQuat);
       this.updateNavigationCamera(this.tmpPos, this.tmpQuat);
@@ -252,7 +244,7 @@ export class CameraRig {
   }
 
   private updateDroneCamera(pos: Vector3, quat: Quaternion): void {
-    // 対象の少し上・少し前に配置して進行方向 (+Z) を見る.
+    // 旧 ThreeViewer 互換で対象の少し上・少し後ろ (-Z) に配置し, 進行方向 (+Z) を見る.
     this.tmpOffset.set(0, 0.08, -0.12).applyQuaternion(quat);
     this.droneCamera.position.copy(pos).add(this.tmpOffset);
 
@@ -267,6 +259,7 @@ export class CameraRig {
     if (this.tmpForward.lengthSq() > 0.0001) {
       this.tmpForward.normalize();
     } else {
+      // 真上・真下を向いたときのフォールバック (旧 ThreeViewer 互換).
       this.tmpForward.set(0, 0, -1);
     }
 
@@ -296,7 +289,7 @@ export class CameraRig {
     }
 
     const isWaitingForReturn =
-      this.chaseInteractionEndMs > 0 &&
+      this.chaseInteractionEndMs !== null &&
       nowMs - this.chaseInteractionEndMs < this.chaseReturnDelayMs;
 
     if (this.chaseUserInteracting || isWaitingForReturn) {
@@ -309,7 +302,7 @@ export class CameraRig {
       return;
     }
 
-    if (this.chaseInteractionEndMs > 0) {
+    if (this.chaseInteractionEndMs !== null) {
       if (isMoving) {
         this.chaseFollowQuaternion.slerp(quat, CHASE_SLERP_ALPHA);
       }
@@ -328,7 +321,7 @@ export class CameraRig {
       ) {
         this.chaseCamera.position.copy(this.tmpDesiredPos);
         targetVec.copy(this.tmpDesiredTarget);
-        this.chaseInteractionEndMs = 0;
+        this.chaseInteractionEndMs = null;
       }
 
       this.chaseCamera.lookAt(targetVec);
