@@ -62,6 +62,7 @@ export class RenderLoopController {
 
   private frameHandle: number | null = null;
   private lastFrameMs: number | null = null;
+  private inFrame = false;
 
   constructor(
     scheduler: AnimationFrameScheduler,
@@ -121,10 +122,10 @@ export class RenderLoopController {
   }
 
   private startLoop(): void {
-    if (this.frameHandle !== null) {
+    // onFrame 実行中の setter 呼び出しによる重複予約を防ぐ (再予約は handleFrame 末尾に任せる).
+    if (this.frameHandle !== null || this.inFrame) {
       return;
     }
-    this.lastFrameMs = null;
     this.frameHandle = this.scheduler.request(this.handleFrame);
   }
 
@@ -138,8 +139,8 @@ export class RenderLoopController {
 
   private readonly handleFrame = (nowMs: number): void => {
     this.frameHandle = null;
+    // 通常は stopLoop でキャンセル済みだが, 外部スケジューラの遅延配送に備えて再確認する.
     if (!shouldRunRenderLoop(this.state)) {
-      this.lastFrameMs = null;
       return;
     }
 
@@ -147,7 +148,12 @@ export class RenderLoopController {
       this.lastFrameMs === null ? 0 : Math.max(0, (nowMs - this.lastFrameMs) / 1000);
     this.lastFrameMs = nowMs;
 
-    this.onFrame(nowMs, deltaSec);
+    this.inFrame = true;
+    try {
+      this.onFrame(nowMs, deltaSec);
+    } finally {
+      this.inFrame = false;
+    }
 
     if (shouldRunRenderLoop(this.state)) {
       this.frameHandle = this.scheduler.request(this.handleFrame);

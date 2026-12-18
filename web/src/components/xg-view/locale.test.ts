@@ -38,16 +38,26 @@ describe('resolveLangFromElement', () => {
     expect(resolveLangFromElement(elWithoutDoc, 'en-GB')).toBe('en-GB');
   });
 
-  it('循環参照のある疑似ツリーでも無限ループせず安全にフォールバックする', () => {
+  it('循環参照のある疑似ツリーや host を持たないルートでも安全にフォールバックする', () => {
     const node: { lang: string; parentElement?: LangElementLike } = { lang: '' };
     node.parentElement = node;
     expect(resolveLangFromElement(node, 'en')).toBe('en');
+
+    const detached: LangElementLike = {
+      lang: '',
+      getRootNode: () => ({ host: 'not-an-object' }),
+    };
+    expect(resolveLangFromElement(detached, 'en')).toBe('en');
+
+    // fallbackLang 省略時は navigator.language または既定の 'ja' に落ちる.
+    expect(resolveLangFromElement(null).length).toBeGreaterThan(0);
   });
 });
 
 describe('toViewerLanguage / getViewerMessages', () => {
   it('BCP 47 タグを ja / en へ正規化し, 対応するアクセシビリティラベルを返す', () => {
     expect(toViewerLanguage('ja')).toBe('ja');
+    expect(toViewerLanguage(' ja ')).toBe('ja');
     expect(toViewerLanguage('ja-JP')).toBe('ja');
     expect(toViewerLanguage('JA_jp')).toBe('ja');
     expect(toViewerLanguage('en-US')).toBe('en');

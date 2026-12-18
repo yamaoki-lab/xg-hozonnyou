@@ -115,6 +115,86 @@ describe('RenderLoopController', () => {
     loop.setSize(600, 400);
     expect(loop.isRunning).toBe(false);
   });
+
+  it('onFrame 内で setter を呼んでもフレーム予約が重複しない', () => {
+    const { scheduler, pending, flushFrame } = createManualScheduler();
+    const deltas: number[] = [];
+    const loop = new RenderLoopController(scheduler, (_nowMs, deltaSec) => {
+      deltas.push(deltaSec);
+      loop.setSize(800, 600);
+    });
+
+    loop.setConnected(true);
+    loop.setSize(800, 600);
+    flushFrame(1000);
+    flushFrame(1016);
+    flushFrame(1032);
+
+    expect(pending.size).toBe(1);
+    expect(deltas).toEqual([0, 0.016, 0.016]);
+
+    loop.setVisible(false);
+    expect(pending.size).toBe(0);
+    expect(loop.isRunning).toBe(false);
+  });
+
+  it('onFrame 内で一度非表示にしてすぐ再表示してもループが二重化しない', () => {
+    const { scheduler, pending, flushFrame } = createManualScheduler();
+    let count = 0;
+    const loop = new RenderLoopController(scheduler, () => {
+      count++;
+      if (count === 1) {
+        loop.setVisible(false);
+        loop.setVisible(true);
+      }
+    });
+
+    loop.setConnected(true);
+    loop.setSize(800, 600);
+    flushFrame(1000);
+    flushFrame(1016);
+    flushFrame(1032);
+
+    expect(count).toBe(3);
+    expect(pending.size).toBe(1);
+
+    loop.setVisible(false);
+    expect(pending.size).toBe(0);
+  });
+
+  it('予約中に外部から dispose するとキャンセルされ, 動作中の重複 setSize や異常値・逆行時刻も安全に扱う', () => {
+    const { scheduler, pending, flushFrame } = createManualScheduler();
+    const deltas: number[] = [];
+    const loop = new RenderLoopController(scheduler, (_nowMs, deltaSec) => {
+      deltas.push(deltaSec);
+    });
+
+    loop.setConnected(true);
+    loop.setSize(800, 600);
+    loop.setSize(800, 600);
+    expect(pending.size).toBe(1);
+
+    flushFrame(1000);
+    flushFrame(900);
+    expect(deltas).toEqual([0, 0]);
+
+    // NaN / 負値 / Infinity は 0 に補正されて一時停止する.
+    loop.setSize(Number.NaN, 600);
+    expect(loop.state.width).toBe(0);
+    expect(loop.isRunning).toBe(false);
+
+    loop.setSize(-10, Number.POSITIVE_INFINITY);
+    expect(loop.state.width).toBe(0);
+    expect(loop.state.height).toBe(0);
+    expect(loop.isRunning).toBe(false);
+
+    loop.setSize(800, 600);
+    expect(pending.size).toBe(1);
+    loop.dispose();
+    expect(scheduler.cancel).toHaveBeenCalled();
+    expect(pending.size).toBe(0);
+    expect(loop.isRunning).toBe(false);
+  });
 });
 
 describe('shouldConsumeEscapeKey', () => {

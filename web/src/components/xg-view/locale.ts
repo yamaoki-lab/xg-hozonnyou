@@ -42,6 +42,7 @@ function getShadowHost(node: LangElementLike): LangElementLike | null {
 }
 
 // 要素自身から親要素・Shadow DOM のホスト・文書ルートへ遡り, 最初に見つかった lang 属性を返す.
+// 空文字の lang="" は未指定と同等に扱い祖先へ遡る.
 // 見つからない場合はフォールバック (既定は環境の言語, 最終的に 'ja') を返す.
 export function resolveLangFromElement(
   element: LangElementLike | null | undefined,
