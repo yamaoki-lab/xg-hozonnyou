@@ -112,12 +112,8 @@ export function evaluateRoutePoint(
   }
 
   const pos = curve.getPointAt(u);
+  // Three.js の getTangentAt は単位ベクトルを返す.
   const tangent = curve.getTangentAt(u);
-  if (tangent.lengthSq() > 0) {
-    tangent.normalize();
-  } else {
-    tangent.set(0, 0, -1);
-  }
   return {
     position: { x: pos.x, y: pos.y, z: pos.z },
     direction: { x: tangent.x, y: tangent.y, z: tangent.z },
@@ -125,28 +121,34 @@ export function evaluateRoutePoint(
 }
 
 // クリック位置などに最も近い線分区間を探し, 新しい制御点を挿入すべきインデックスを返す.
+// closed: true のときは末尾 -> 先頭の閉じる区間も探索し, 最近接なら末尾インデックスを返す.
 export function findAnchorInsertIndex(
   anchors: readonly RoutePoint3D[],
   target: RoutePoint3D,
+  options?: { readonly closed?: boolean },
 ): number {
   assertFinitePoint(target, 'target');
   if (anchors.length < 2) {
     return anchors.length;
   }
 
+  anchors.forEach((point, index) => {
+    assertFinitePoint(point, `anchors[${index}]`);
+  });
+
+  const segmentCount = options?.closed ? anchors.length : anchors.length - 1;
   let insertIndex = anchors.length;
   let minDistanceSq = Number.POSITIVE_INFINITY;
 
-  for (let i = 0; i < anchors.length - 1; i++) {
+  for (let i = 0; i < segmentCount; i++) {
     const a = anchors[i]!;
-    const b = anchors[i + 1]!;
-    assertFinitePoint(a, `anchors[${i}]`);
-    assertFinitePoint(b, `anchors[${i + 1}]`);
+    const b = anchors[(i + 1) % anchors.length]!;
 
     const abx = b.x - a.x;
     const aby = b.y - a.y;
     const abz = b.z - a.z;
     const abLengthSq = abx * abx + aby * aby + abz * abz;
+    // 同一点が連続する長さ 0 の区間は 0/0 を避けてスキップする.
     if (abLengthSq === 0) {
       continue;
     }
