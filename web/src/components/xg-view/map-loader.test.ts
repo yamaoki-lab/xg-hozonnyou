@@ -100,6 +100,7 @@ describe('detectMapFormatFromUrl', () => {
     expect(detectMapFormatFromUrl('/lyell/api/v1alpha1/items/123/content')).toBeNull();
     expect(detectMapFormatFromUrl('/maps/model.glb')).toBeNull();
     expect(detectMapFormatFromUrl('/maps/.rad')).toBeNull();
+    expect(detectMapFormatFromUrl('/maps/room.')).toBeNull();
   });
 });
 
@@ -174,7 +175,7 @@ describe('resolveMapSource', () => {
     }
   });
 
-  it('byteOffset 付き Uint8Array はオフセット 0 の独立バッファへ正規化する', () => {
+  it('byteOffset 付きおよびオフセット 0 の Uint8Array を独立バッファへ複製する', () => {
     const padded = makeAsciiBytes('XXXXply\n');
     const sub = padded.subarray(4);
     const resolved = resolveMapSource({ src: null, data: sub, mapFormat: 'auto' });
@@ -183,6 +184,13 @@ describe('resolveMapSource', () => {
       expect(resolved.format).toBe('ply');
       expect(resolved.bytes.byteOffset).toBe(0);
       expect(resolved.bytes.byteLength).toBe(resolved.bytes.buffer.byteLength);
+    }
+
+    const original = makeAsciiBytes('RAD0body');
+    const resolvedZero = resolveMapSource({ src: null, data: original, mapFormat: 'auto' });
+    expect(resolvedZero?.kind).toBe('bytes');
+    if (resolvedZero?.kind === 'bytes') {
+      expect(resolvedZero.bytes.buffer).not.toBe(original.buffer);
     }
   });
 });
@@ -211,16 +219,27 @@ describe('toLoadProgressDetail', () => {
 });
 
 describe('buildSplatMeshOptions', () => {
-  it('rad は paged と lodScale を有効にし, ply は有効にしない', () => {
-    const radOptions = buildSplatMeshOptions({
+  it('URL の rad は paged と lodScale を有効にし, bytes の rad と ply は paged を有効にしない', () => {
+    const radUrlOptions = buildSplatMeshOptions({
       kind: 'url',
       url: '/room.rad',
       format: 'rad',
     });
-    expect(radOptions.fileType).toBe(SplatFileType.RAD);
-    expect(radOptions.paged).toBe(true);
-    expect(radOptions.lodScale).toBe(0.1);
-    expect(radOptions.url).toBe('/room.rad');
+    expect(radUrlOptions.fileType).toBe(SplatFileType.RAD);
+    expect(radUrlOptions.paged).toBe(true);
+    expect(radUrlOptions.lodScale).toBe(0.1);
+    expect(radUrlOptions.url).toBe('/room.rad');
+
+    const radBytes = makeAsciiBytes('RAD0body');
+    const radBytesOptions = buildSplatMeshOptions({
+      kind: 'bytes',
+      bytes: radBytes,
+      format: 'rad',
+    });
+    expect(radBytesOptions.fileType).toBe(SplatFileType.RAD);
+    expect(radBytesOptions.paged).toBeUndefined();
+    expect(radBytesOptions.lodScale).toBeUndefined();
+    expect(radBytesOptions.fileBytes).toBe(radBytes);
 
     const bytes = makeAsciiBytes('ply\n');
     const plyOptions = buildSplatMeshOptions({
@@ -239,13 +258,14 @@ describe('applyMapTransform', () => {
     const mesh = createFakeMesh(Promise.resolve());
     applyMapTransform(mesh, {
       position: { x: 1, y: 2, z: 3 },
-      rotationDeg: { x: 90, y: 0, z: -180 },
+      rotationDeg: { x: 90, y: 45, z: -180 },
       scale: 2,
     });
     expect(mesh.position.x).toBe(1);
     expect(mesh.position.y).toBe(2);
     expect(mesh.position.z).toBe(3);
     expect(mesh.rotation.x).toBeCloseTo(Math.PI / 2);
+    expect(mesh.rotation.y).toBeCloseTo(Math.PI / 4);
     expect(mesh.rotation.z).toBeCloseTo(-Math.PI);
     expect(mesh.scale.x).toBe(2);
     expect(mesh.scale.y).toBe(2);
@@ -301,7 +321,7 @@ describe('MapLoader', () => {
     expect(cb.onLoad).toHaveBeenLastCalledWith({ format: 'ply' });
   });
 
-  it('読み込み中に新しい読み込みが開始されたら古い結果を破棄しイベントを抑止する', async () => {
+  it('読み込み中に新しい読み込みが開始されたら古いメッシュを早期に解放しイベントを抑止する', async () => {
     const firstDeferred = createDeferred<void>();
     const secondDeferred = createDeferred<void>();
     const capturedOptions: SplatMeshOptions[] = [];
@@ -325,6 +345,9 @@ describe('MapLoader', () => {
       cb,
     );
 
+    // 差し替え時点で古い進行中メッシュは即座に解放される.
+    expect(meshes[0]?.dispose).toHaveBeenCalledTimes(1);
+
     // 古い読み込みからの進捗は無視される.
     capturedOptions[0]?.onProgress?.({
       loaded: 10,
@@ -343,51 +366,92 @@ describe('MapLoader', () => {
 
     secondDeferred.resolve();
     await secondLoad;
-    firstDeferred.resolve();
+    firstDeferred.reject(new Error('stale failure'));
     await firstLoad;
 
+    // 既に解放済みの古いメッシュは二重解放されず, 失敗通知も抑止される.
     expect(meshes[0]?.dispose).toHaveBeenCalledTimes(1);
+    expect(cb.onError).not.toHaveBeenCalled();
     expect(cb.onAttach).toHaveBeenCalledTimes(1);
     expect(cb.onAttach).toHaveBeenCalledWith(meshes[1]);
     expect(cb.onLoad).toHaveBeenCalledTimes(1);
     expect(cb.onLoad).toHaveBeenCalledWith({ format: 'ply' });
   });
 
-  it('読み込み中に dispose された場合は完了後にメッシュを即解放する', async () => {
-    const deferred = createDeferred<void>();
-    const mesh = createFakeMesh(deferred.promise);
-    const loader = new MapLoader(() => mesh);
+  it('clear と dispose で表示中・進行中のメッシュを解放し, dispose 後の load を無視する', async () => {
+    const first = createFakeMesh(Promise.resolve());
+    const secondDeferred = createDeferred<void>();
+    const second = createFakeMesh(secondDeferred.promise);
+    const third = createFakeMesh(Promise.resolve());
+    const factory = vi
+      .fn<() => ManagedMapMesh>()
+      .mockReturnValueOnce(first)
+      .mockReturnValueOnce(second)
+      .mockReturnValueOnce(third);
+    const loader = new MapLoader(factory);
     const cb = createCallbacks();
 
-    const loading = loader.load(
-      { src: '/room.rad', data: null, mapFormat: 'auto', mapTransform: null },
+    await loader.load(
+      { src: '/first.rad', data: null, mapFormat: 'auto', mapTransform: null },
+      cb,
+    );
+    const secondLoad = loader.load(
+      { src: '/second.rad', data: null, mapFormat: 'auto', mapTransform: null },
+      cb,
+    );
+    loader.clear();
+    expect(first.removeFromParent).toHaveBeenCalledTimes(1);
+    expect(first.dispose).toHaveBeenCalledTimes(1);
+    expect(second.dispose).toHaveBeenCalledTimes(1);
+    expect(loader.mesh).toBeNull();
+
+    secondDeferred.resolve();
+    await secondLoad;
+    expect(second.dispose).toHaveBeenCalledTimes(1);
+    expect(loader.mesh).toBeNull();
+
+    await loader.load(
+      { src: '/third.rad', data: null, mapFormat: 'auto', mapTransform: null },
       cb,
     );
     loader.dispose();
-    deferred.resolve();
-    await loading;
+    expect(third.removeFromParent).toHaveBeenCalledTimes(1);
+    expect(third.dispose).toHaveBeenCalledTimes(1);
+    expect(loader.mesh).toBeNull();
 
-    expect(mesh.dispose).toHaveBeenCalledTimes(1);
-    expect(cb.onAttach).not.toHaveBeenCalled();
-    expect(cb.onLoad).not.toHaveBeenCalled();
+    // dispose 後の load は何もしない.
+    await loader.load(
+      { src: '/after-dispose.rad', data: null, mapFormat: 'auto', mapTransform: null },
+      cb,
+    );
+    expect(factory).toHaveBeenCalledTimes(3);
   });
 
-  it('読み込み失敗時はメッシュを解放し xg-error を通知する', async () => {
-    const mesh = createFakeMesh(Promise.reject(new Error('network down')));
-    const loader = new MapLoader(() => mesh);
+  it('読み込み失敗時は表示中マップも外して xg-error を通知し, 非 Error 例外には既定メッセージを使う', async () => {
+    const first = createFakeMesh(Promise.resolve());
+    const second = createFakeMesh(Promise.reject(42));
+    let count = 0;
+    const loader = new MapLoader(() => (count++ === 0 ? first : second));
     const cb = createCallbacks();
 
+    await loader.load(
+      { src: '/ok.rad', data: null, mapFormat: 'auto', mapTransform: null },
+      cb,
+    );
     await loader.load(
       { src: '/broken.rad', data: null, mapFormat: 'auto', mapTransform: null },
       cb,
     );
 
-    expect(mesh.dispose).toHaveBeenCalledTimes(1);
+    expect(first.removeFromParent).toHaveBeenCalledTimes(1);
+    expect(first.dispose).toHaveBeenCalledTimes(1);
+    expect(second.dispose).toHaveBeenCalledTimes(1);
+    expect(loader.mesh).toBeNull();
     expect(cb.onError).toHaveBeenCalledWith(
       expect.objectContaining({
         phase: 'load',
         code: 'load-failed',
-        message: 'network down',
+        message: 'マップの読み込みに失敗しました.',
       }),
     );
   });

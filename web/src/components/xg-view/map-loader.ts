@@ -94,10 +94,7 @@ function toOwnedBytes(data: XgMapData): Uint8Array {
   if (data instanceof ArrayBuffer) {
     return new Uint8Array(data.slice(0));
   }
-  // Spark が fileBytes.buffer を直接参照してもずれないよう, 先頭オフセット 0 の配列へ揃える.
-  if (data.byteOffset === 0 && data.byteLength === data.buffer.byteLength) {
-    return data;
-  }
+  // Spark の byteOffset 非対応や呼び出し元の後続書き換えを防ぐため, 常に独立したバッファへ複製する.
   return data.slice();
 }
 
@@ -171,10 +168,12 @@ export function buildSplatMeshOptions(
   onProgress?: (detail: XgLoadProgressDetail) => void,
 ): SplatMeshOptions {
   const isRad = source.format === 'rad';
+  // Spark 2.4.0 の SplatMesh は paged: true のとき fileBytes を無視するため, URL 入力時のみ paged を有効にする.
+  const usePaged = isRad && source.kind === 'url';
   const options: SplatMeshOptions = {
     fileType: isRad ? SplatFileType.RAD : SplatFileType.PLY,
     ...(source.kind === 'url' ? { url: source.url } : { fileBytes: source.bytes }),
-    ...(isRad ? { paged: true, lodScale: DEFAULT_RAD_LOD_SCALE } : {}),
+    ...(usePaged ? { paged: true, lodScale: DEFAULT_RAD_LOD_SCALE } : {}),
   };
   if (onProgress) {
     options.onProgress = (event) => {
@@ -224,6 +223,7 @@ const defaultMeshFactory: MapMeshFactory = (options) => new SplatMesh(options);
 export class MapLoader {
   private readonly createMesh: MapMeshFactory;
   private currentMesh: ManagedMapMesh | null = null;
+  private pendingMesh: ManagedMapMesh | null = null;
   private loadGeneration = 0;
   private disposed = false;
 
@@ -240,6 +240,7 @@ export class MapLoader {
       return;
     }
     const generation = ++this.loadGeneration;
+    this.disposePendingMesh();
 
     let resolved: ResolvedMapSource | null;
     try {
@@ -271,23 +272,29 @@ export class MapLoader {
       return;
     }
 
+    this.pendingMesh = mesh;
+
     try {
       await mesh.initialized;
     } catch (cause) {
-      mesh.dispose();
+      this.releasePendingMesh(mesh);
       if (this.disposed || generation !== this.loadGeneration) {
         return;
       }
+      this.disposeCurrentMesh();
       callbacks.onError(toLoadErrorDetail(cause));
       return;
     }
 
-    // 読み込み完了前に別の読み込みや破棄が走っていたら, 古いメッシュを即座に解放する.
+    // 読み込み完了前に別の読み込みや破棄が走っていたら, 未解放の古いメッシュを解放する.
     if (this.disposed || generation !== this.loadGeneration) {
-      mesh.dispose();
+      this.releasePendingMesh(mesh);
       return;
     }
 
+    if (this.pendingMesh === mesh) {
+      this.pendingMesh = null;
+    }
     this.disposeCurrentMesh();
     applyMapTransform(mesh, request.mapTransform);
     this.currentMesh = mesh;
@@ -303,13 +310,31 @@ export class MapLoader {
 
   clear(): void {
     this.loadGeneration++;
+    this.disposePendingMesh();
     this.disposeCurrentMesh();
   }
 
   dispose(): void {
     this.disposed = true;
     this.loadGeneration++;
+    this.disposePendingMesh();
     this.disposeCurrentMesh();
+  }
+
+  private disposePendingMesh(): void {
+    if (!this.pendingMesh) {
+      return;
+    }
+    const mesh = this.pendingMesh;
+    this.pendingMesh = null;
+    mesh.dispose();
+  }
+
+  private releasePendingMesh(mesh: ManagedMapMesh): void {
+    if (this.pendingMesh === mesh) {
+      this.pendingMesh = null;
+      mesh.dispose();
+    }
   }
 
   private disposeCurrentMesh(): void {
