@@ -8,12 +8,9 @@ import {
   MeshBasicMaterial,
   Vector3,
 } from 'three';
+import type { XgVec3 } from './types.ts';
 
-export interface FlightVec3 {
-  readonly x: number;
-  readonly y: number;
-  readonly z: number;
-}
+export type FlightVec3 = XgVec3;
 
 export interface FlightQuat {
   readonly x: number;
@@ -102,17 +99,10 @@ export class FlightLayer {
     assertFiniteQuat(pose.quaternion, 'pose.quaternion');
 
     this.markerGroup.position.set(pose.position.x, pose.position.y, pose.position.z);
-    this.markerGroup.quaternion.set(
-      pose.quaternion.x,
-      pose.quaternion.y,
-      pose.quaternion.z,
-      pose.quaternion.w,
-    );
-    if (this.markerGroup.quaternion.lengthSq() > 0) {
-      this.markerGroup.quaternion.normalize();
-    } else {
-      this.markerGroup.quaternion.identity();
-    }
+    // three.js の Quaternion.normalize() はゼロ長を単位姿勢 (0, 0, 0, 1) へ正規化する.
+    this.markerGroup.quaternion
+      .set(pose.quaternion.x, pose.quaternion.y, pose.quaternion.z, pose.quaternion.w)
+      .normalize();
     this.hasPose = true;
     this.syncMarkerVisibility();
   }
@@ -157,8 +147,6 @@ export class FlightLayer {
     this.bodyMesh.material.dispose();
     this.noseMesh.geometry.dispose();
     this.noseMesh.material.dispose();
-    this.markerGroup.clear();
-    this.group.clear();
     this.group.removeFromParent();
   }
 
