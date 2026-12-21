@@ -6,7 +6,14 @@ import { applyClipBoxes, createClipEdits, WallOverlay } from './clipping.ts';
 import type { ClipBoxSpec, SplatEditTarget, WallBoxSpec } from './clipping.ts';
 import { FlightLayer } from './flight-layer.ts';
 import { RenderLoopController, type AnimationFrameScheduler } from './lifecycle.ts';
-import { MapLoader, type ManagedMapMesh, type MapLoadRequest, type MapMeshFactory } from './map-loader.ts';
+import {
+  applyMapTransform,
+  MapLoader,
+  type ManagedMapMesh,
+  type MapLoadRequest,
+  type MapMeshFactory,
+} from './map-loader.ts';
+import { resolveThemeColors } from './theme.ts';
 import type { XgErrorDetail, XgLoadDetail, XgLoadProgressDetail, XgMapTransform, XgVec3 } from './types.ts';
 
 export interface EngineThemeColors {
@@ -21,6 +28,7 @@ export interface EngineRendererLike {
   setSize(width: number, height: number, updateStyle?: boolean): void;
   render(scene: Scene, camera: Camera): void;
   dispose(): void;
+  forceContextLoss?(): void;
 }
 
 export interface EngineSparkLike extends Object3D {
@@ -53,8 +61,6 @@ export interface XgViewEngineOptions {
 
 const DEFAULT_GRID_SIZE = 200;
 const DEFAULT_GRID_DIVISIONS = 200;
-// 旧 ThreeViewer (0x202020) と Three.js GridHelper 既定色に揃えたフォールバック配色.
-const DEFAULT_THEME_COLORS: EngineThemeColors = { background: 0x202020, gridCenter: 0x444444, gridLine: 0x888888 };
 
 function disposeMaterial(material: Material | Material[]): void {
   if (Array.isArray(material)) {
@@ -86,6 +92,7 @@ export class XgViewEngine {
 
   private gridHelper: GridHelper | null = null;
   private showGrid: boolean;
+  private mapTransform: XgMapTransform | null = null;
   private clipBoxes: readonly ClipBoxSpec[] = [];
   private flightPose: CameraTargetPose | null = null;
   private visible = true;
@@ -94,7 +101,6 @@ export class XgViewEngine {
 
   private readonly onContextLost = (event: Event): void => {
     event.preventDefault();
-    if (this.disposed) return;
     this.contextLost = true;
     this.syncVisibility();
     const message = 'WebGL コンテキストが失われました.';
@@ -107,7 +113,6 @@ export class XgViewEngine {
   };
 
   private readonly onContextRestored = (): void => {
-    if (this.disposed) return;
     this.contextLost = false;
     this.syncVisibility();
   };
@@ -142,7 +147,7 @@ export class XgViewEngine {
     }
 
     this.mapLoader = new MapLoader(deps?.createMesh);
-    this.applyTheme(options.themeColors ?? DEFAULT_THEME_COLORS);
+    this.applyTheme(options.themeColors ?? resolveThemeColors('dark'));
 
     this.canvas.addEventListener('webglcontextlost', this.onContextLost);
     this.canvas.addEventListener('webglcontextrestored', this.onContextRestored);
@@ -198,10 +203,13 @@ export class XgViewEngine {
 
   async loadMap(request: MapLoadRequest): Promise<void> {
     if (this.disposed) return;
+    this.mapTransform = request.mapTransform;
     await this.mapLoader.load(request, {
       onAttach: (mesh) => {
+        // 読み込み待ち中に updateMapTransform() で更新された最新の補正を確実に適用する.
+        applyMapTransform(mesh, this.mapTransform);
         if (mesh instanceof Object3D) this.scene.add(mesh);
-        if (this.clipBoxes.length > 0 && isSplatEditTarget(mesh)) {
+        if (isSplatEditTarget(mesh)) {
           applyClipBoxes(mesh, this.clipBoxes);
         }
       },
@@ -213,6 +221,7 @@ export class XgViewEngine {
 
   updateMapTransform(transform: XgMapTransform | null): void {
     if (this.disposed) return;
+    this.mapTransform = transform;
     this.mapLoader.updateTransform(transform);
   }
 
@@ -292,6 +301,8 @@ export class XgViewEngine {
     this.spark.removeFromParent();
     this.spark.dispose();
     this.renderer.dispose();
+    // 要素本体は再接続ごとに新しい <canvas> を生成するため, ここで WebGL コンテキストを即座に返却する.
+    this.renderer.forceContextLoss?.();
   }
 
   private syncVisibility(): void {
