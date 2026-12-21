@@ -1,5 +1,4 @@
 import { SplatFileType, SplatMesh, type SplatMeshOptions } from '@sparkjsdev/spark';
-import { MathUtils } from 'three';
 import type {
   XgErrorCode,
   XgErrorDetail,
@@ -39,7 +38,7 @@ export type ResolvedMapSource =
 
 export interface MapTransformTarget {
   position: { set(x: number, y: number, z: number): unknown };
-  rotation: { set(x: number, y: number, z: number): unknown };
+  quaternion: { set(x: number, y: number, z: number, w: number): { normalize(): unknown } };
   scale: { set(x: number, y: number, z: number): unknown };
 }
 
@@ -183,20 +182,31 @@ export function buildSplatMeshOptions(
   return options;
 }
 
-// マップの位置・回転・倍率補正を適用する. null のときは初期値へ戻す.
+// マップの位置・回転 (クォータニオン)・倍率補正を適用する. null のときは初期値へ戻す.
 export function applyMapTransform(
   target: MapTransformTarget,
   transform: XgMapTransform | null,
 ): void {
+  const quat = transform?.quaternion;
+  if (
+    quat &&
+    (!Number.isFinite(quat.x) ||
+      !Number.isFinite(quat.y) ||
+      !Number.isFinite(quat.z) ||
+      !Number.isFinite(quat.w))
+  ) {
+    throw new RangeError('mapTransform.quaternion に有限でない数値が含まれています.');
+  }
+
   const pos = transform?.position;
   target.position.set(pos?.x ?? 0, pos?.y ?? 0, pos?.z ?? 0);
 
-  const rot = transform?.rotationDeg;
-  target.rotation.set(
-    MathUtils.degToRad(rot?.x ?? 0),
-    MathUtils.degToRad(rot?.y ?? 0),
-    MathUtils.degToRad(rot?.z ?? 0),
-  );
+  if (quat) {
+    // three.js の Quaternion.normalize() はゼロ長を単位姿勢 (0, 0, 0, 1) へ正規化する.
+    target.quaternion.set(quat.x, quat.y, quat.z, quat.w).normalize();
+  } else {
+    target.quaternion.set(0, 0, 0, 1).normalize();
+  }
 
   const scale = transform?.scale;
   if (typeof scale === 'number') {
@@ -286,15 +296,13 @@ export class MapLoader {
       return;
     }
 
-    // 読み込み完了前に別の読み込みや破棄が走っていたら, 未解放の古いメッシュを解放する.
+    // 世代変更・破棄時には先に disposePendingMesh() が走るため通常は未達だが, 防御として残す.
     if (this.disposed || generation !== this.loadGeneration) {
       this.releasePendingMesh(mesh);
       return;
     }
 
-    if (this.pendingMesh === mesh) {
-      this.pendingMesh = null;
-    }
+    this.pendingMesh = null;
     this.disposeCurrentMesh();
     applyMapTransform(mesh, request.mapTransform);
     this.currentMesh = mesh;

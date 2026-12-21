@@ -14,10 +14,18 @@ export interface XgVec3 {
   readonly z: number;
 }
 
-// 3D マップ全体の位置・回転・倍率補正. 未指定時は補正を行わない.
+// 単位クォータニオン (右手系, +Y 上・+Z 前, ローカル→空間の回転).
+export interface XgQuat {
+  readonly x: number;
+  readonly y: number;
+  readonly z: number;
+  readonly w: number;
+}
+
+// 3D マップ全体の位置・回転 (クォータニオン)・倍率補正. 未指定時は補正を行わない.
 export interface XgMapTransform {
   readonly position?: XgVec3;
-  readonly rotationDeg?: XgVec3;
+  readonly quaternion?: XgQuat;
   readonly scale?: XgVec3 | number;
 }
 
@@ -47,7 +55,8 @@ export type XgErrorCode =
   | 'conflict-source'
   | 'unknown-format'
   | 'load-failed'
-  | 'webgl-context-lost';
+  | 'webgl-context-lost'
+  | 'render-failed';
 
 // xg-error イベントの detail.
 export interface XgErrorDetail {

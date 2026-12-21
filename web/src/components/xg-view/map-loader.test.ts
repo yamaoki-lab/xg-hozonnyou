@@ -1,4 +1,5 @@
 import { SplatFileType, type SplatMeshOptions } from '@sparkjsdev/spark';
+import { Quaternion, Vector3 } from 'three';
 import { describe, expect, it, vi, type Mock } from 'vitest';
 import {
   applyMapTransform,
@@ -29,7 +30,7 @@ function createDeferred<T>() {
 
 interface FakeMesh extends ManagedMapMesh {
   readonly position: { x: number; y: number; z: number; set: Mock<(x: number, y: number, z: number) => void> };
-  readonly rotation: { x: number; y: number; z: number; set: Mock<(x: number, y: number, z: number) => void> };
+  readonly quaternion: Quaternion;
   readonly scale: { x: number; y: number; z: number; set: Mock<(x: number, y: number, z: number) => void> };
   readonly removeFromParent: Mock<() => void>;
   readonly dispose: Mock<() => void>;
@@ -46,16 +47,7 @@ function createFakeMesh(initialized: Promise<unknown>): FakeMesh {
       position.z = z;
     }),
   };
-  const rotation = {
-    x: 0,
-    y: 0,
-    z: 0,
-    set: vi.fn((x: number, y: number, z: number) => {
-      rotation.x = x;
-      rotation.y = y;
-      rotation.z = z;
-    }),
-  };
+  const quaternion = new Quaternion();
   const scale = {
     x: 1,
     y: 1,
@@ -69,7 +61,7 @@ function createFakeMesh(initialized: Promise<unknown>): FakeMesh {
   return {
     initialized,
     position,
-    rotation,
+    quaternion,
     scale,
     removeFromParent: vi.fn<() => void>(),
     dispose: vi.fn<() => void>(),
@@ -254,32 +246,47 @@ describe('buildSplatMeshOptions', () => {
 });
 
 describe('applyMapTransform', () => {
-  it('位置・度数法回転・倍率を適用し, null で初期値へ戻す', () => {
+  it('位置・単位クォータニオン・倍率を適用し, null で初期値へ戻す', () => {
     const mesh = createFakeMesh(Promise.resolve());
+    const q = new Quaternion().setFromAxisAngle(new Vector3(0, 1, 0), Math.PI / 2);
     applyMapTransform(mesh, {
       position: { x: 1, y: 2, z: 3 },
-      rotationDeg: { x: 90, y: 45, z: -180 },
+      // 非単位クォータニオンでも正規化されて適用される.
+      quaternion: { x: q.x * 2, y: q.y * 2, z: q.z * 2, w: q.w * 2 },
       scale: 2,
     });
     expect(mesh.position.x).toBe(1);
     expect(mesh.position.y).toBe(2);
     expect(mesh.position.z).toBe(3);
-    expect(mesh.rotation.x).toBeCloseTo(Math.PI / 2);
-    expect(mesh.rotation.y).toBeCloseTo(Math.PI / 4);
-    expect(mesh.rotation.z).toBeCloseTo(-Math.PI);
+    expect(mesh.quaternion.x).toBeCloseTo(q.x);
+    expect(mesh.quaternion.y).toBeCloseTo(q.y);
+    expect(mesh.quaternion.z).toBeCloseTo(q.z);
+    expect(mesh.quaternion.w).toBeCloseTo(q.w);
+    expect(mesh.quaternion.length()).toBeCloseTo(1);
     expect(mesh.scale.x).toBe(2);
     expect(mesh.scale.y).toBe(2);
     expect(mesh.scale.z).toBe(2);
 
     applyMapTransform(mesh, { scale: { x: 1, y: 2, z: 3 } });
+    expect(mesh.quaternion.w).toBe(1);
     expect(mesh.scale.x).toBe(1);
     expect(mesh.scale.y).toBe(2);
     expect(mesh.scale.z).toBe(3);
 
+    applyMapTransform(mesh, { quaternion: { x: 0, y: 0, z: 0, w: 0 } });
+    expect(mesh.quaternion.w).toBe(1);
+
     applyMapTransform(mesh, null);
     expect(mesh.position.x).toBe(0);
-    expect(mesh.rotation.x).toBe(0);
+    expect(mesh.quaternion.x).toBe(0);
+    expect(mesh.quaternion.y).toBe(0);
+    expect(mesh.quaternion.z).toBe(0);
+    expect(mesh.quaternion.w).toBe(1);
     expect(mesh.scale.x).toBe(1);
+
+    expect(() =>
+      applyMapTransform(mesh, { quaternion: { x: Number.NaN, y: 0, z: 0, w: 1 } }),
+    ).toThrow(RangeError);
   });
 });
 
@@ -582,5 +589,39 @@ describe('MapLoader', () => {
         message: 'webgl init failed',
       }),
     );
+  });
+
+  it('読み込み中に dispose すると完了を待たずに進行中メッシュを即座に解放する', async () => {
+    const pendingDeferred = createDeferred<void>();
+    const pendingMesh = createFakeMesh(pendingDeferred.promise);
+    const loader = new MapLoader(() => pendingMesh);
+    const cb = createCallbacks();
+
+    const loading = loader.load(
+      { src: '/slow.rad', data: null, mapFormat: 'auto', mapTransform: null },
+      cb,
+    );
+    loader.dispose();
+    expect(pendingMesh.dispose).toHaveBeenCalledTimes(1);
+
+    pendingDeferred.resolve();
+    await loading;
+    expect(pendingMesh.dispose).toHaveBeenCalledTimes(1);
+    expect(cb.onAttach).not.toHaveBeenCalled();
+  });
+
+  it('読み込み失敗後に clear しても失敗済みメッシュを二重解放しない', async () => {
+    const failedMesh = createFakeMesh(Promise.reject(new Error('decode failed')));
+    const loader = new MapLoader(() => failedMesh);
+    const cb = createCallbacks();
+
+    await loader.load(
+      { src: '/broken.rad', data: null, mapFormat: 'auto', mapTransform: null },
+      cb,
+    );
+    expect(failedMesh.dispose).toHaveBeenCalledTimes(1);
+
+    loader.clear();
+    expect(failedMesh.dispose).toHaveBeenCalledTimes(1);
   });
 });
