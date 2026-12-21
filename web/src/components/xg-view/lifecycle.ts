@@ -11,6 +11,7 @@ export interface RenderLoopState {
   readonly width: number;
   readonly height: number;
   readonly disposed: boolean;
+  readonly failed: boolean;
 }
 
 export interface EscapeKeyEventLike {
@@ -20,11 +21,12 @@ export interface EscapeKeyEventLike {
   readonly defaultPrevented?: boolean;
 }
 
-// 描画ループを回すべき条件 (DOM 接続済み・未破棄・表示中・タブ表示中・正のサイズ) を判定する.
+// 描画ループを回すべき条件 (DOM 接続済み・未破棄・未失敗・表示中・タブ表示中・正のサイズ) を判定する.
 export function shouldRunRenderLoop(state: RenderLoopState): boolean {
   return (
     state.connected &&
     !state.disposed &&
+    !state.failed &&
     state.visible &&
     !state.documentHidden &&
     state.width > 0 &&
@@ -49,9 +51,11 @@ export function shouldConsumeEscapeKey(
 
 // 非表示・0x0・タブ非アクティブ時は WebGL コンテキストを保ったまま描画ループだけを一時停止し,
 // 復帰時に巨大な deltaSec が発生しないよう経過時刻をリセットするコントローラ.
+// onFrame で例外が起きたときは壊れた状態での再発を防ぐためループを確定停止し, 要素再接続による復帰へ委ねる.
 export class RenderLoopController {
   private readonly scheduler: AnimationFrameScheduler;
   private readonly onFrame: (nowMs: number, deltaSec: number) => void;
+  private readonly onError?: (error: unknown) => void;
 
   private connected = false;
   private visible = true;
@@ -59,6 +63,7 @@ export class RenderLoopController {
   private width = 0;
   private height = 0;
   private disposed = false;
+  private failed = false;
 
   private frameHandle: number | null = null;
   private lastFrameMs: number | null = null;
@@ -67,13 +72,19 @@ export class RenderLoopController {
   constructor(
     scheduler: AnimationFrameScheduler,
     onFrame: (nowMs: number, deltaSec: number) => void,
+    onError?: (error: unknown) => void,
   ) {
     this.scheduler = scheduler;
     this.onFrame = onFrame;
+    this.onError = onError;
   }
 
   get isRunning(): boolean {
     return this.frameHandle !== null;
+  }
+
+  get isFailed(): boolean {
+    return this.failed;
   }
 
   get state(): RenderLoopState {
@@ -84,6 +95,7 @@ export class RenderLoopController {
       width: this.width,
       height: this.height,
       disposed: this.disposed,
+      failed: this.failed,
     };
   }
 
@@ -151,6 +163,15 @@ export class RenderLoopController {
     this.inFrame = true;
     try {
       this.onFrame(nowMs, deltaSec);
+    } catch (error) {
+      // 描画例外後はリサイズ等で中途再開させず確定停止し, 親へ通知して要素の再作成による復帰を促す.
+      this.failed = true;
+      this.lastFrameMs = null;
+      if (this.onError) {
+        this.onError(error);
+        return;
+      }
+      throw error;
     } finally {
       this.inFrame = false;
     }

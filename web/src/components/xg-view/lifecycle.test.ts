@@ -40,6 +40,7 @@ describe('shouldRunRenderLoop', () => {
       width: 640,
       height: 480,
       disposed: false,
+      failed: false,
     };
     expect(shouldRunRenderLoop(base)).toBe(true);
     expect(shouldRunRenderLoop({ ...base, connected: false })).toBe(false);
@@ -48,6 +49,7 @@ describe('shouldRunRenderLoop', () => {
     expect(shouldRunRenderLoop({ ...base, width: 0 })).toBe(false);
     expect(shouldRunRenderLoop({ ...base, height: 0 })).toBe(false);
     expect(shouldRunRenderLoop({ ...base, disposed: true })).toBe(false);
+    expect(shouldRunRenderLoop({ ...base, failed: true })).toBe(false);
   });
 });
 
@@ -193,6 +195,53 @@ describe('RenderLoopController', () => {
     loop.dispose();
     expect(scheduler.cancel).toHaveBeenCalled();
     expect(pending.size).toBe(0);
+    expect(loop.isRunning).toBe(false);
+  });
+
+  it('onFrame が例外を投げたときは描画ループを確定停止して onError へ通知し, リサイズ等で再開しない', () => {
+    const { scheduler, pending, flushFrame } = createManualScheduler();
+    const boom = new Error('render boom');
+    const onError = vi.fn();
+    const loop = new RenderLoopController(
+      scheduler,
+      () => {
+        throw boom;
+      },
+      onError,
+    );
+
+    loop.setConnected(true);
+    loop.setSize(800, 600);
+    flushFrame(1000);
+
+    expect(onError).toHaveBeenCalledTimes(1);
+    expect(onError).toHaveBeenCalledWith(boom);
+    expect(loop.isFailed).toBe(true);
+    expect(loop.isRunning).toBe(false);
+    expect(pending.size).toBe(0);
+
+    // リサイズや可視状態の再設定でも中途再開しない.
+    loop.setSize(1024, 768);
+    loop.setVisible(false);
+    loop.setVisible(true);
+    expect(loop.isRunning).toBe(false);
+    expect(pending.size).toBe(0);
+  });
+
+  it('onError 未指定で onFrame が例外を投げた場合も確定停止したうえで例外を送出する', () => {
+    const { scheduler, pending, flushFrame } = createManualScheduler();
+    const loop = new RenderLoopController(scheduler, () => {
+      throw new Error('unhandled render error');
+    });
+
+    loop.setConnected(true);
+    loop.setSize(640, 480);
+    expect(() => flushFrame(1000)).toThrow('unhandled render error');
+    expect(loop.isFailed).toBe(true);
+    expect(loop.isRunning).toBe(false);
+    expect(pending.size).toBe(0);
+
+    loop.setSize(800, 600);
     expect(loop.isRunning).toBe(false);
   });
 });
