@@ -34,6 +34,7 @@ function getShadowHost(node: LangElementLike): LangElementLike | null {
   const root = node.getRootNode?.();
   if (root && typeof root === 'object' && 'host' in root) {
     const host = (root as { readonly host?: unknown }).host;
+    // ShadowRoot.host 以外のプリミティブ値が紛れ込んだ場合に備えてオブジェクトのみ受け取る.
     if (host && typeof host === 'object') {
       return host as LangElementLike;
     }

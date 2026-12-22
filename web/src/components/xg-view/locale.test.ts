@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import {
   getViewerMessages,
   resolveLangFromElement,
@@ -49,8 +49,22 @@ describe('resolveLangFromElement', () => {
     };
     expect(resolveLangFromElement(detached, 'en')).toBe('en');
 
-    // fallbackLang 省略時は navigator.language または既定の 'ja' に落ちる.
-    expect(resolveLangFromElement(null).length).toBeGreaterThan(0);
+    const primitiveRoot: LangElementLike = {
+      lang: '',
+      getRootNode: () => 'not-an-object',
+    };
+    expect(resolveLangFromElement(primitiveRoot, 'en')).toBe('en');
+
+    // fallbackLang 省略時は navigator.language, 環境未定義時は最終既定値 'ja' へ落ちる.
+    try {
+      vi.stubGlobal('navigator', { language: 'en-US' });
+      expect(resolveLangFromElement(null)).toBe('en-US');
+
+      vi.stubGlobal('navigator', undefined);
+      expect(resolveLangFromElement(null)).toBe('ja');
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 });
 
