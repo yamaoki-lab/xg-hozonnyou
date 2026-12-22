@@ -35,26 +35,26 @@ const DEFAULT_COLORS: Record<
   },
 };
 
-const HEX_COLOR_PATTERN = /^#(?:[0-9a-f]{3}|[0-9a-f]{6})$/i;
-const FUNC_COLOR_PATTERN = /^(?:rgb|rgba|hsl|hsla)\(\s*[\d.%\s,/+-]+\)$/i;
-
-function isValidCssColor(value: string): boolean {
-  if (typeof CSS !== 'undefined' && typeof CSS.supports === 'function') {
-    return CSS.supports('color', value);
-  }
-  return HEX_COLOR_PATTERN.test(value) || FUNC_COLOR_PATTERN.test(value);
+// Three.js の Color.setStyle は未対応形式のとき既存の色を変更しない.
+// 初期値の異なる 2 つの Color へ適用し, 結果が一致したときのみ解釈成功とみなす.
+function parseThreeColor(value: string): Color | null {
+  const black = new Color(0x000000);
+  const white = new Color(0xffffff);
+  black.setStyle(value);
+  white.setStyle(value);
+  return black.equals(white) ? black : null;
 }
 
 function resolveColor(raw: string | undefined, fallback: string): Color {
   const trimmed = raw?.trim() ?? '';
-  if (trimmed.length > 0 && isValidCssColor(trimmed)) {
-    return new Color(trimmed);
+  if (trimmed.length === 0) {
+    return new Color(fallback);
   }
-  return new Color(fallback);
+  return parseThreeColor(trimmed) ?? new Color(fallback);
 }
 
 // テーマと CSS カスタムプロパティから Three.js の背景色・グリッド色を解決する.
-// 未指定または不正な値は XG 既定値へフォールバックする.
+// 未指定または Three.js が解釈できない値は XG 既定値へフォールバックする.
 export function resolveThemeColors(
   theme: XgTheme,
   styleSource?: CssPropertyReader | null,

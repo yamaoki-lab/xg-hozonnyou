@@ -1,5 +1,5 @@
-import { describe, expect, it } from 'vitest';
-import { resolveThemeColors, XG_VIEW_CSS_VARS, type CssPropertyReader } from './theme.ts';
+import { describe, expect, it, vi } from 'vitest';
+import { resolveThemeColors, type CssPropertyReader } from './theme.ts';
 
 function createStyleReader(entries: Record<string, string>): CssPropertyReader {
   return {
@@ -22,29 +22,62 @@ describe('resolveThemeColors', () => {
     expect(light.gridLine.getHex()).toBe(0x888888);
   });
 
-  it('CSS カスタムプロパティで背景色とグリッド色を上書きできる', () => {
+  it('公開 CSS カスタムプロパティ名で背景色とグリッド色を上書きでき, 白・黒・名前付き色も正しく解決する', () => {
     const style = createStyleReader({
-      [XG_VIEW_CSS_VARS.background]: ' #102030 ',
-      [XG_VIEW_CSS_VARS.gridCenter]: 'rgb(255, 0, 0)',
-      [XG_VIEW_CSS_VARS.gridLine]: '#00ff00',
+      '--xg-view-background': ' #102030 ',
+      '--xg-view-grid-center': 'rgb(255, 0, 0)',
+      '--xg-view-grid-line': 'red',
     });
 
     const colors = resolveThemeColors('dark', style);
     expect(colors.background.getHex()).toBe(0x102030);
     expect(colors.gridCenter.getHex()).toBe(0xff0000);
-    expect(colors.gridLine.getHex()).toBe(0x00ff00);
+    expect(colors.gridLine.getHex()).toBe(0xff0000);
+
+    const extremes = resolveThemeColors(
+      'dark',
+      createStyleReader({
+        '--xg-view-background': '#000000',
+        '--xg-view-grid-center': '#ffffff',
+        '--xg-view-grid-line': 'hsl(120, 100%, 50%)',
+      }),
+    );
+    expect(extremes.background.getHex()).toBe(0x000000);
+    expect(extremes.gridCenter.getHex()).toBe(0xffffff);
+    expect(extremes.gridLine.getHex()).toBe(0x00ff00);
   });
 
-  it('不正な色文字列や空文字は既定値へフォールバックする', () => {
-    const style = createStyleReader({
-      [XG_VIEW_CSS_VARS.background]: 'not-a-color',
-      [XG_VIEW_CSS_VARS.gridCenter]: '   ',
-      [XG_VIEW_CSS_VARS.gridLine]: 'var(--missing)',
-    });
+  it('Three.js が解釈できない CSS 色形式や不正値でも白にならず既定値へフォールバックする', () => {
+    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      const unsupportedValues = [
+        'rgb(255 0 0)',
+        'rgb(255 0 0 / 50%)',
+        'hsl(120 100% 50%)',
+        'rgb(-1, 0, 0)',
+        '#ff000080',
+        'oklch(0.5 0.1 200)',
+        'transparent',
+        'not-a-color',
+        '   ',
+        'var(--missing)',
+      ];
 
-    const colors = resolveThemeColors('light', style);
-    expect(colors.background.getHex()).toBe(0xffffff);
-    expect(colors.gridCenter.getHex()).toBe(0x444444);
-    expect(colors.gridLine.getHex()).toBe(0x888888);
+      for (const value of unsupportedValues) {
+        const colors = resolveThemeColors(
+          'dark',
+          createStyleReader({
+            '--xg-view-background': value,
+            '--xg-view-grid-center': value,
+            '--xg-view-grid-line': value,
+          }),
+        );
+        expect(colors.background.getHex(), `background: ${value}`).toBe(0x202020);
+        expect(colors.gridCenter.getHex(), `gridCenter: ${value}`).toBe(0x444444);
+        expect(colors.gridLine.getHex(), `gridLine: ${value}`).toBe(0x888888);
+      }
+    } finally {
+      warnSpy.mockRestore();
+    }
   });
 });
