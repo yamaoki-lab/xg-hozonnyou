@@ -99,16 +99,32 @@ describe('evaluateRoutePoint', () => {
     expect(evaluateRoutePoint([{ x: 0, y: 0, z: 0 }], 0.5)).toBeNull();
   });
 
+  it('直線経路で進捗に応じた位置と単位進行方向を返す', () => {
+    const mid = evaluateRoutePoint(LINEAR_ANCHORS, 0.5)!;
+    expect(mid.position.x).toBeCloseTo(5);
+    expect(mid.position.y).toBeCloseTo(0);
+    expect(mid.position.z).toBeCloseTo(0);
+    expect(mid.direction.x).toBeCloseTo(1);
+    expect(mid.direction.y).toBeCloseTo(0);
+    expect(mid.direction.z).toBeCloseTo(0);
+  });
+
   it('曲がった経路でも弧長に沿った位置と単位進行方向を返す', () => {
     const curve = createRouteCurve(CURVED_ANCHORS)!;
     const expectedAt = curve.getPointAt(0.5);
     const paramAt = curve.getPoint(0.5);
+    const expectedTangent = curve.getTangentAt(0.5);
+    const paramTangent = curve.getTangent(0.5);
     expect(expectedAt.distanceTo(paramAt)).toBeGreaterThan(0.1);
+    expect(expectedTangent.distanceTo(paramTangent)).toBeGreaterThan(0.01);
 
     const mid = evaluateRoutePoint(CURVED_ANCHORS, 0.5)!;
     expect(mid.position.x).toBeCloseTo(expectedAt.x);
     expect(mid.position.y).toBeCloseTo(expectedAt.y);
     expect(mid.position.z).toBeCloseTo(expectedAt.z);
+    expect(mid.direction.x).toBeCloseTo(expectedTangent.x);
+    expect(mid.direction.y).toBeCloseTo(expectedTangent.y);
+    expect(mid.direction.z).toBeCloseTo(expectedTangent.z);
     const dirLen = Math.hypot(mid.direction.x, mid.direction.y, mid.direction.z);
     expect(dirLen).toBeCloseTo(1);
   });
@@ -121,7 +137,7 @@ describe('evaluateRoutePoint', () => {
     expect(() => evaluateRoutePoint(LINEAR_ANCHORS, Number.NaN)).toThrow(RangeError);
   });
 
-  it('全制御点が同一座標の縮退経路でも NaN を返さず安全に評価する', () => {
+  it('全制御点が同一座標または一部に長さ 0 区間を含む縮退経路でも単位進行方向を返す', () => {
     const collapsed = evaluateRoutePoint(
       [
         { x: 1, y: 2, z: 3 },
@@ -133,6 +149,14 @@ describe('evaluateRoutePoint', () => {
       position: { x: 1, y: 2, z: 3 },
       direction: { x: 0, y: 0, z: -1 },
     });
+
+    const a: RoutePoint3D = { x: 0, y: 0, z: 0 };
+    const b: RoutePoint3D = { x: 4, y: 0, z: 0 };
+    expect(evaluateRoutePoint([a, a, a, b], 0)?.direction).toEqual({ x: 0, y: 0, z: -1 });
+    expect(evaluateRoutePoint([a, b, b, b], 1)?.direction).toEqual({ x: 0, y: 0, z: -1 });
+    expect(
+      evaluateRoutePoint([a, a, a, b], 0, { curveType: 'centripetal' })?.direction,
+    ).toEqual({ x: 0, y: 0, z: -1 });
   });
 });
 

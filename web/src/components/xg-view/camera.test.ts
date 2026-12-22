@@ -1,5 +1,5 @@
 import { Quaternion, Vector3 } from 'three';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { CameraRig, type CameraTargetPose } from './camera.ts';
 
 function poseAt(x: number, y: number, z: number, yawRad = 0, isMoving = true): CameraTargetPose {
@@ -99,19 +99,33 @@ describe('CameraRig', () => {
     const distAfter = rig.chaseCamera.position.distanceTo(new Vector3(2, 8, -8));
     expect(distAfter).toBeLessThan(distBefore);
     expect(distAfter).toBeCloseTo(0);
+    expect(rig.chaseLookTarget.x).toBeCloseTo(2);
+    expect(rig.chaseLookTarget.z).toBeCloseTo(8);
 
-    // nowMs 省略時も performance.now() 時間軸で自動復帰する.
-    rig.beginChaseInteraction();
-    rig.chaseCamera.position.set(12, 8, 0);
-    rig.endChaseInteraction(performance.now() - 2000);
-    for (let step = 0; step < 40; step++) {
-      rig.update(poseAt(2, 3, 0));
+    // 収束後は通常追従に戻っているため, 新しい時刻 0 での旋回にも即座に追従する (待機にならない).
+    const beforeNormalTurn = rig.chaseCamera.position.clone();
+    rig.update(poseAt(2, 3, 0, Math.PI / 2), 0);
+    expect(rig.chaseCamera.position.distanceTo(beforeNormalTurn)).toBeGreaterThan(0.5);
+
+    // nowMs 省略時は performance.now() を大きな値に固定して自動復帰を検証する (既定値 0 なら失敗する).
+    const nowSpy = vi.spyOn(performance, 'now').mockReturnValue(1_000_000);
+    try {
+      rig.resetChaseFollow();
+      rig.update(poseAt(2, 3, 0), 1_000_000);
+      rig.beginChaseInteraction();
+      rig.chaseCamera.position.set(12, 8, 0);
+      rig.endChaseInteraction(1_000_000 - 1000);
+      for (let step = 0; step < 40; step++) {
+        rig.update(poseAt(2, 3, 0));
+      }
+      expect(rig.chaseCamera.position.distanceTo(new Vector3(2, 8, -8))).toBeCloseTo(0);
+    } finally {
+      nowSpy.mockRestore();
     }
-    expect(rig.chaseCamera.position.distanceTo(new Vector3(2, 8, -8))).toBeCloseTo(0);
   });
 
-  it('3 人称追従視点は isMoving=false で旋回に追従せず, resetChaseFollow で初回配置に戻る', () => {
-    const rig = new CameraRig();
+  it('3 人称追従視点は isMoving=false で旋回に追従せず, resetChaseFollow で操作中・待機状態も初期化する', () => {
+    const rig = new CameraRig({ chaseReturnDelayMs: 500 });
     rig.setView('chase');
     rig.update(poseAt(0, 3, 0, 0, false), 0);
     const beforePos = rig.chaseCamera.position.clone();
@@ -119,14 +133,36 @@ describe('CameraRig', () => {
     rig.update(poseAt(0, 3, 0, Math.PI / 2, false), 16);
     expect(rig.chaseCamera.position.distanceTo(beforePos)).toBeCloseTo(0);
 
+    // 操作中に resetChaseFollow しても即座に再配置され, 続く旋回追従へ移行できる.
+    rig.beginChaseInteraction();
     rig.resetChaseFollow();
     rig.update(poseAt(0, 3, 0, Math.PI / 2, false), 32);
-    // リセット後は新しい向き (+X) の後方 (-X 側) へ即座に再配置される.
     expect(rig.chaseCamera.position.x).toBeCloseTo(-8);
+
+    // 待機中に resetChaseFollow しても待機状態が残らず即座に追従する.
+    rig.endChaseInteraction(1000);
+    rig.resetChaseFollow();
+    rig.update(poseAt(0, 3, 0, 0, true), 1100);
+    const afterResetZ = rig.chaseCamera.position.z;
+    rig.update(poseAt(0, 3, 0, Math.PI / 2, true), 1116);
+    expect(rig.chaseCamera.position.z).toBeGreaterThan(afterResetZ);
   });
 
-  it('ゼロ長クォータニオンでも NaN を出さずに追従を更新する', () => {
+  it('ゼロ長や非単位クォータニオンを正規化し, map 視点中は 3 人称追従を更新しない', () => {
     const rig = new CameraRig();
+    const initialChasePos = rig.chaseCamera.position.clone();
+    // 非単位クォータニオン (ヨー +90 度を 2 倍スケール) でも正規化されて +X 方向を向く.
+    const q = new Quaternion().setFromAxisAngle(new Vector3(0, 1, 0), Math.PI / 2);
+    rig.update(
+      {
+        position: { x: 2, y: 3, z: 4 },
+        quaternion: { x: q.x * 2, y: q.y * 2, z: q.z * 2, w: q.w * 2 },
+      },
+      0,
+    );
+    expect(rig.droneCamera.position.x).toBeCloseTo(2 - 0.12);
+    expect(rig.chaseCamera.position.distanceTo(initialChasePos)).toBe(0);
+
     rig.setView('navigation');
     rig.update(
       {
@@ -139,15 +175,23 @@ describe('CameraRig', () => {
     expect(Number.isNaN(rig.droneCamera.position.z)).toBe(false);
   });
 
-  it('3 人称追従視点は通常走行中に対象の旋回へ滑らかに追従し, resetMapCamera で初期位置へ戻る', () => {
+  it('3 人称追従視点は isMoving 省略時も通常走行として旋回へ追従し, resetMapCamera で初期位置へ戻る', () => {
     const rig = new CameraRig();
     rig.setView('chase');
-    rig.update(poseAt(0, 3, 0, 0), 0);
+    const q0 = new Quaternion().setFromAxisAngle(new Vector3(0, 1, 0), 0);
+    const q90 = new Quaternion().setFromAxisAngle(new Vector3(0, 1, 0), Math.PI / 2);
+    rig.update({ position: { x: 0, y: 3, z: 0 }, quaternion: { x: q0.x, y: q0.y, z: q0.z, w: q0.w } }, 0);
     const initialZ = rig.chaseCamera.position.z;
 
-    // 対象が +90 度旋回しながら前進すると, カメラも後方から回り込む.
+    // isMoving を省略しても既定値 true として後方から回り込む.
     for (let step = 1; step <= 10; step++) {
-      rig.update(poseAt(step * 0.5, 3, 0, Math.PI / 2, true), step * 16);
+      rig.update(
+        {
+          position: { x: step * 0.5, y: 3, z: 0 },
+          quaternion: { x: q90.x, y: q90.y, z: q90.z, w: q90.w },
+        },
+        step * 16,
+      );
     }
     expect(rig.chaseCamera.position.z).toBeGreaterThan(initialZ);
     expect(rig.chaseCamera.position.x).toBeLessThan(5);

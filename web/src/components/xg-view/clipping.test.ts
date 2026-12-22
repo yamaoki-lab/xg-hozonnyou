@@ -185,7 +185,24 @@ describe('WallOverlay', () => {
       overlay.setWalls([{ center: { x: 0, y: 0, z: 0 }, size: { x: 1, y: 1, z: 1 }, opacity: -0.1 }]),
     ).toThrow(RangeError);
     expect(() =>
+      overlay.setWalls([
+        { center: { x: 0, y: 0, z: 0 }, size: { x: 1, y: 1, z: 1 }, opacity: Number.NaN },
+      ]),
+    ).toThrow(RangeError);
+    expect(() =>
       overlay.setWalls([{ center: { x: 0, y: 0, z: 0 }, size: { x: 1, y: 0, z: 1 } }]),
+    ).toThrow(RangeError);
+    expect(() =>
+      overlay.setWalls([{ center: { x: Number.NaN, y: 0, z: 0 }, size: { x: 1, y: 1, z: 1 } }]),
+    ).toThrow(RangeError);
+    expect(() =>
+      overlay.setWalls([
+        {
+          center: { x: 0, y: 0, z: 0 },
+          size: { x: 1, y: 1, z: 1 },
+          rotationDeg: { x: 0, y: Number.NaN, z: 0 },
+        },
+      ]),
     ).toThrow(RangeError);
 
     expect(overlay.meshes).toHaveLength(1);

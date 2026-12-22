@@ -112,8 +112,11 @@ export function evaluateRoutePoint(
   }
 
   const pos = curve.getPointAt(u);
-  // Three.js の getTangentAt は単位ベクトルを返す.
   const tangent = curve.getTangentAt(u);
+  // 曲線全体に長さがあっても一部だけ同一点が続く区間では getTangentAt がゼロベクトルを返すため補う.
+  if (tangent.lengthSq() === 0) {
+    tangent.set(0, 0, -1);
+  }
   return {
     position: { x: pos.x, y: pos.y, z: pos.z },
     direction: { x: tangent.x, y: tangent.y, z: tangent.z },

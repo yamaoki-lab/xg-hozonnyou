@@ -11,10 +11,12 @@ describe('FlightLayer', () => {
     const [bodyMesh, noseMesh] = layer.markerGroup.children as [Mesh, Mesh];
     expect((bodyMesh.material as MeshBasicMaterial).color.getHex()).toBe(0x112233);
     expect((noseMesh.material as MeshBasicMaterial).color.getHex()).toBe(0x445566);
+    expect(noseMesh.position.x).toBe(0);
+    expect(noseMesh.position.y).toBe(0);
     expect(noseMesh.position.z).toBeCloseTo(0.25);
 
-    // 非単位クォータニオン (2 倍スケール) でも正規化されて反映される.
-    const q = new Quaternion().setFromAxisAngle(new Vector3(1, 1, 0).normalize(), Math.PI / 3);
+    // 非単位クォータニオン (2 倍スケール, 全成分非ゼロ) でも正規化されて反映される.
+    const q = new Quaternion().setFromAxisAngle(new Vector3(1, 1, 1).normalize(), Math.PI / 3);
     layer.setPose({
       position: { x: 1, y: 2, z: 3 },
       quaternion: { x: q.x * 2, y: q.y * 2, z: q.z * 2, w: q.w * 2 },
@@ -26,6 +28,8 @@ describe('FlightLayer', () => {
     expect(layer.markerGroup.position.z).toBe(3);
     expect(layer.markerGroup.quaternion.x).toBeCloseTo(q.x);
     expect(layer.markerGroup.quaternion.y).toBeCloseTo(q.y);
+    expect(layer.markerGroup.quaternion.z).toBeCloseTo(q.z);
+    expect(layer.markerGroup.quaternion.w).toBeCloseTo(q.w);
     expect(layer.markerGroup.quaternion.length()).toBeCloseTo(1);
 
     layer.setPose(null);
@@ -74,6 +78,24 @@ describe('FlightLayer', () => {
     expect(() =>
       layer.setPose({
         position: { x: 0, y: 0, z: 0 },
+        quaternion: { x: Number.NaN, y: 0, z: 0, w: 1 },
+      }),
+    ).toThrow(RangeError);
+    expect(() =>
+      layer.setPose({
+        position: { x: 0, y: 0, z: 0 },
+        quaternion: { x: 0, y: Number.NaN, z: 0, w: 1 },
+      }),
+    ).toThrow(RangeError);
+    expect(() =>
+      layer.setPose({
+        position: { x: 0, y: 0, z: 0 },
+        quaternion: { x: 0, y: 0, z: Number.NaN, w: 1 },
+      }),
+    ).toThrow(RangeError);
+    expect(() =>
+      layer.setPose({
+        position: { x: 0, y: 0, z: 0 },
         quaternion: { x: 0, y: 0, z: 0, w: Number.NaN },
       }),
     ).toThrow(RangeError);
@@ -92,6 +114,8 @@ describe('FlightLayer', () => {
     expect(firstTrail).not.toBeNull();
     expect(layer.group.children).toContain(firstTrail);
     expect(firstTrail.material.color.getHex()).toBe(0x778899);
+    expect(firstTrail.geometry.getAttribute('position').getX(1)).toBe(1);
+    expect(firstTrail.geometry.getAttribute('position').getY(1)).toBe(2);
     expect(firstTrail.geometry.getAttribute('position').getZ(1)).toBe(3);
 
     const firstGeoDispose = vi.spyOn(firstTrail.geometry, 'dispose');
